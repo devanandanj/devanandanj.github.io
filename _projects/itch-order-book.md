@@ -34,6 +34,10 @@ Exchanges use it to match buyers with sellers and show current supply and demand
 - So the job is to rebuild the book exactly as the exchange says it is, nothing more.
 - Scope : one symbol, picked at build time. Seven message types : `A`, `F`, `E`, `C`, `X`, `D`, `U`.
 
+## Block diagram
+
+[![hardware-orderbook block diagram](/docs/orderbook.png)](/docs/orderbook.png)
+
 ## Design Decisions
 
 - ISE's XST can't read SystemVerilog. I didn't want to write Verilog 2001 by hand, so the `.sv` files stay the source and sv2v converts them before every build. Yosys only takes a subset of SV, so I had to give up things like packed struct casts and 2D packed arrays.

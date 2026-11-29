@@ -27,6 +27,10 @@ description: "A programmable pin-bit-banging core that speaks UART, SPI, and I²
 - Instead I made one small core whose only job is to read and write pins on an exact cycle. Same idea as the RP2040 PIO and TI's PRU.
 - Load a different program at boot and the same silicon becomes UART, SPI, I²C, PS/2, JTAG, SWD or CAN. Once silicon is made you can't change it, so I wanted it to be able to do more than three things.
 
+## Block diagram
+
+[![PEmu block diagram](/docs/pemu.png)](/docs/pemu.png)
+
 ## Design Decisions
 
 - The ISA has 16 opcodes, a 12 bit PC, eight 8 bit registers and two 16 deep FIFOs to the host. Every instruction I added had to pay for its area, so the protocols decided what stayed.

@@ -17,16 +17,16 @@ description: "GMII to UDP payload in SystemVerilog with 0 added cycles. Simulati
 
 - Xilinx Virtex-5 - GMII, 8 bit data @ 125 MHz
 - Xilinx ISE
-- System Verilog RTL
+- SystemVerilog RTL
 - cocotb 1.9.2 + Verilator 5.020 for verification
-- Data feed from ITCH 5.0 Sample data (Not yet)
+- ITCH 5.0 sample data : a full SPY day has gone through it in the order book's top level sim
 
 ## FPGA board selection
 
-- Being a student it is hard to acquire modern FPGA boards to learn. Borowing boards available in my college department lab was the only option.
-- The only viable options available was Zedboard Rev C (Zynq XC7Z020) and Virtex-5 LX110T.
-- Zed board's gigabit PHY is wired to the Zynq processing system and not the actual FPGA fabric. So every packet will pass through the ARM side controller before reaching the fabric. That adds latency which is unavoidable.
-- Another option was to use a PMOD 100 mb ethernet module. I thought that was a good approach as i would get to use a modern board, but in reality the use of 100 mb ethernet introduced 10x the latency, incoming packets would be the bottleneck.
+- Being a student it is hard to acquire modern FPGA boards to learn. Borrowing boards available in my college department lab was the only option.
+- The only viable options available were ZedBoard Rev C (Zynq XC7Z020) and Virtex-5 LX110T.
+- ZedBoard's gigabit PHY is wired to the Zynq processing system and not the actual FPGA fabric. So every packet will pass through the processing system's Ethernet MAC and DMA before reaching the fabric. That adds latency which is unavoidable.
+- Another option was to use a PMOD 100 Mb/s Ethernet module. I thought that was a good approach as I would get to use a modern board, but in reality the use of 100 Mb/s Ethernet introduced 10x the latency, incoming packets would be the bottleneck.
 
 ```console
 1 Gb/s   : 8 ns per byte
@@ -34,7 +34,7 @@ description: "GMII to UDP payload in SystemVerilog with 0 added cycles. Simulati
 100-byte ITCH packet: ~0.8 us vs ~8 us just to arrive on the wire
 ```
 
-- So the only option left was the Xilinx Virtex-5 board. Which in the sense was actual pain as I had to use old Xilinx ISE to generate bit stream.
+- So the only option left was the Xilinx Virtex-5 board, which was actual pain, as I had to use old Xilinx ISE to generate the bitstream.
 - The practical experience of 1G ethernet outweighed the ISE pain. So the decision was set to use Xilinx Virtex-5.
 
 ## Design Decisions
@@ -47,12 +47,12 @@ description: "GMII to UDP payload in SystemVerilog with 0 added cycles. Simulati
 ## Result
 
 ```console
-Logic, per payload byte         : 0 cycles
+Logic, per payload byte         : 0 cycles in the core, +1 at the IOB on the board
 Wire, before first payload byte : 400 ns
 Frame verdict (m_bad)           : 2 cycles after last byte
 ```
 
-- The 400 ns is all wire: 8 bytes of preamble plus 42 bytes of headers at 8 ns per byte.
+- The 400 ns is all wire: 8 bytes of preamble plus 42 bytes of headers at 8 ns per byte. It's measured at GMII, so the PHY's own latency isn't included.
 
 ![m_valid rises on the first payload byte](https://raw.githubusercontent.com/devanandanj/low-latency-1g-ethernet/master/docs/latency.png)
 
@@ -64,4 +64,4 @@ Frame verdict (m_bad)           : 2 cycles after last byte
 
 ## What's next
 
-- It only runs in simulation so far. Next is bringing it up on the Virtex-5, which needs a PHY interface module and adds a cycle at the pins.
+- It only runs in simulation so far. The board top in hardware-orderbook already registers the GMII pins in the IOBs, which adds a cycle at the pins, and ISE meets timing at 125 MHz. Next is running it on the Virtex-5 with a real PHY.

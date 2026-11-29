@@ -17,7 +17,7 @@
   <main>
     <h1>{{ page.title | escape }}</h1>
     {% if page.status %}<p class="status">{{ page.status }}{% if page.when %} ({{ page.when }}){% endif %}</p>{% endif %}
-    {% if page.repo %}<p class="repo"><a href="{{ page.repo }}">{{ page.repo }}</a></p>{% endif %}
+    {% if page.repo %}<p class="repo"><a href="{{ page.repo }}" target="_blank" rel="noopener">{{ page.repo }}</a></p>{% endif %}
 {{ content }}
   </main>
 </body>

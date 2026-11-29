@@ -2,7 +2,7 @@
 title: "Low-latency 1G Ethernet"
 order: 3
 status: complete
-when: "21 October 2026"
+when: "October 2026"
 repo: "https://github.com/devanandanj/low-latency-1g-ethernet"
 image: "https://raw.githubusercontent.com/devanandanj/low-latency-1g-ethernet/master/docs/latency.png"
 description: "GMII to UDP payload in SystemVerilog with 0 added cycles. Simulation verified, Virtex-5 bring-up next. Front end for an ITCH feed handler."

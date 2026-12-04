@@ -54,7 +54,7 @@ description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 
 - Then I switched to the ZedBoard, because that's the board I can actually use at college. It also meant Vivado instead of ISE, which I wasn't sad about.
 - The problem : on the ZedBoard the Ethernet PHY is wired to the ARM side of the Zynq, not the FPGA. My MAC can't reach the cable.
 - So I swapped the cable for a file. A Python script turns the feed into raw Ethernet frames and I put them on the SD card. The ARM core loads them and DMAs one frame at a time into a small block that plays it out as GMII, straight into the same MAC as before. The snapshots come out as GMII, go back through DMA into memory, and the ARM writes them to the SD card. On the PC the same checker diffs them against the golden model.
-- The whole Ethernet front end still runs on the FPGA, CRC check included. If I flip a frame's CRC in the file, `book_tainted` still lights up.
+- The whole Ethernet front end still runs on the FPGA, CRC check included. If I flip a frame's CRC in the file, the `book_tainted` flag still gets set. CI checks that in simulation, and it's the second thing I'll run on the board.
 - What I lost : there's no real cable anymore, so latency is measured inside the FPGA, from the last message byte to the book commit.
 - Things that went wrong :
   - Vivado synthesised all the IP blocks in parallel and froze my 16 GB laptop. Running one job at a time with 4 threads keeps it around 4.5 GB.
@@ -67,9 +67,9 @@ description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 
 Book update                  : 10 to 19 cycles (80 to 152 ns)
 Last message byte to commit  : at most 20 cycles (160 ns)
 Timing, Virtex-5 (ISE)       : worst path 7.458 ns of 8 ns at 125 MHz
-Timing, ZedBoard (Vivado)    : 125 MHz with 0.165 ns to spare
+Timing, ZedBoard (Vivado)    : 125 MHz with 0.222 ns to spare
 Size, Virtex-5               : 5,261 LUTs (7.6%), 65 of 148 BRAMs
-Size, ZedBoard               : 9,061 LUTs (17%), 69.5 of 140 BRAMs, including DMA and AXI
+Size, ZedBoard               : 9,060 LUTs (17%), 69.5 of 140 BRAMs, including DMA and AXI
 ```
 
 - Latency starts at the last byte of the ITCH message. The PHY, the MAC and the headers come before that and aren't counted.
@@ -82,7 +82,7 @@ Size, ZedBoard               : 9,061 LUTs (17%), 69.5 of 140 BRAMs, including DM
 - The ZedBoard wrapper has a bench too. The SD card file goes in through the same stream the DMA drives, with random stalls on both sides, and the output goes through the same PC checker. CI runs it, plus a run with a broken CRC that has to report `book_tainted`.
 - The snapshot bytes are the trace. The golden model writes the same format, so checking is a byte diff.
 - The UVM bench compares every memory write, in order, against the golden model through DPI-C. A test fails if the rare cases (CAM spills, drops) never happened during it.
-- SymbiYosys proves the book FSM's control properties on a tiny version (2 sets of 1 way, a 1 entry CAM, 16 slots per side). The FSM is the same at any size. It proves every command finishes before the next message can arrive, and within 25 cycles. I wanted 19, but k-induction couldn't get there without taking forever.
+- SymbiYosys proves the book FSM's control properties on a tiny version (2 sets of 1 way, a 1 entry CAM, 16 slots per side). The FSM is the same at any size. It proves every command finishes within the time its own message takes to arrive, and within 25 cycles. I wanted 19, but k-induction couldn't get there without taking forever.
 - That the book keeps up with the wire comes from simulation, not from the proof : the slowest command is 19 cycles, the shortest message takes 21 to arrive, and ingress can hold one command while the next comes in.
 
 ## What's next

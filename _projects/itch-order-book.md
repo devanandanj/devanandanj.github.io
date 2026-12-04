@@ -2,73 +2,88 @@
 title: "ITCH 5.0 order book"
 order: 5
 status: complete
-when: "November 2026"
+when: "November – December 2026"
 repo: "https://github.com/devanandanj/hardware-orderbook"
-description: "Hardware order-book replication from NASDAQ ITCH 5.0 market data, fed directly from the Ethernet MAC."
+description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 5.0 data. Started on a Virtex-5, ended up on a ZedBoard."
 ---
 
 ## What is an Orderbook?
-- A real-time list of buy and sell orders of a particular financial instrument, organised by price level.
-Exchanges use it to match buyers with sellers and show current supply and demand of that particular instrument.
-- Stock and Currency Trading: Traders check an order book for a stock or currency pair to see market depth and liquidity before placing a market or limit order.
-- Cryptocurrency Exchanges: Crypto traders watch live order books to spot large buy or sell "walls" and gauge short-term price pressure.
+- It's the live list of every buy and sell order for one instrument, grouped by price. The exchange matches buyers and sellers from it, and it shows how much supply and demand there is at each price.
+- Stock and currency traders look at it to see market depth before they place an order.
+- On crypto exchanges people watch it for big buy or sell "walls" to guess where the price is going next.
 
 ## Purpose
 
-- This is the project the [low-latency Ethernet](/projects/low-latency-ethernet/) was built for.
-- An order book for one stock, fully in hardware. It reads NASDAQ ITCH 5.0 messages framed in MoldUDP64 off 1G Ethernet, rebuilds the book, and sends back the best bid and offer as one 48 byte UDP packet per book message.
-- Target board : Xilinx Virtex-5 LX110T (XUPV5). Same board, same ISE pain.
+- This is what I built the [low-latency Ethernet](/projects/low-latency-ethernet/) for.
+- It's an order book for one stock, entirely in hardware. It takes NASDAQ ITCH 5.0 messages wrapped in MoldUDP64 off 1G Ethernet, rebuilds the book, and sends back the best bid and offer as a 48 byte UDP packet after every book message.
+- I started on the Virtex-5 LX110T (XUPV5), the same board as the Ethernet project. It met timing there, and then I moved it to a ZedBoard. More on that below.
 
 ## Tools and technologies
 
-- SystemVerilog RTL, converted to Verilog with sv2v for ISE
-- Xilinx ISE 14.7
-- C++20 golden model ([Orderbook-cpp](https://github.com/devanandanj/Orderbook-cpp)), my own
-- Verilator 5.020 benches, UVM on Vivado xsim with the golden model through DPI-C
-- SymbiYosys for formal proofs
-- Data feed from a real NASDAQ sample day (BX, 30 July 2019)
+- SystemVerilog
+- ISE 14.7 with sv2v for the Virtex-5, Vivado and Vitis 2026.1 for the ZedBoard
+- Bare-metal C on the Zynq's ARM core
+- My C++20 golden model, [Orderbook-cpp](https://github.com/devanandanj/Orderbook-cpp)
+- Verilator 5.020, plus UVM on Vivado xsim with the golden model plugged in through DPI-C
+- SymbiYosys
+- A real NASDAQ sample day (BX, 30 July 2019)
 
 ## Book, not matching engine
 
-- I first thought of it as a matching engine. It isn't one. ITCH is an outbound feed, and fills already come in as `E` messages. If I matched orders myself I would count every execution twice.
-- So the job is to rebuild the book exactly as the exchange says it is, nothing more.
-- Scope : one symbol, picked at build time. Seven message types : `A`, `F`, `E`, `C`, `X`, `D`, `U`.
-- The price window is fixed at build time too : 16,384 levels per side, which covers a base price ± $81.92.
+- At first I thought I was building a matching engine. I wasn't. ITCH is what the exchange sends out after it has already matched, and fills arrive as `E` messages. Matching orders myself would have counted every trade twice.
+- So all it does is rebuild the book the way the exchange says it looks.
+- One symbol, chosen at build time. Seven message types : `A`, `F`, `E`, `C`, `X`, `D`, `U`.
+- The price window is also fixed at build time : 16,384 levels per side, so base price ± $81.92.
 
 ## Block diagram
 
-[![hardware-orderbook block diagram](/docs/orderbook.png)](/docs/orderbook.png)
+[![hardware-orderbook block diagram](/docs/orderbook-zed.png)](/docs/orderbook-zed.png)
 
 ## Design Decisions
 
-- ISE's XST can't read SystemVerilog. I didn't want to write Verilog 2001 by hand, so the `.sv` files stay the source and sv2v converts them before every build. The formal flow reads the same `.sv` files through Yosys, which only takes a subset of SV, so I had to give up things like packed struct casts and 2D packed arrays.
-- Orders are looked up in a 3 way set associative hash table in BRAM, one BRAM bank per way, so a whole set reads in one cycle. A small flip-flop CAM catches sets that overflow. The golden model places orders bit for bit the same way, so if hardware drops an order, the model drops the same one.
-- It is not one message per cycle. The shortest book message takes about 21 cycles just to arrive on an 8 bit bus, so a multi cycle FSM has time for several memory accesses and still keeps up with the wire.
-- Messages go into the book before the frame's CRC is known, same as the Ethernet front end. A bad frame is already applied by the time we know, so it sets a sticky `book_tainted` bit instead.
-- The output is a fixed 48 byte packet. Full depth won't fit on the wire, and a fixed size makes the sender just a register file and a byte counter.
-- At one point the project had two snapshot formats, written by hand, that didn't agree with each other. Now one YAML spec generates the formats for Verilog, C++ and Python, and `gen.py` refuses anything that doesn't add up.
+- ISE's XST doesn't understand SystemVerilog, and I wasn't going to write Verilog 2001 by hand. The `.sv` files stay the source and sv2v converts them before every ISE build. The formal flow reads them through Yosys, which only supports part of SV, so I lost packed struct casts and 2D packed arrays.
+- Orders live in a 3 way set associative hash table in BRAM, with one BRAM per way, so a whole set comes back in one read. Sets that overflow spill into a small CAM made of flip-flops. The golden model places orders in exactly the same slots, so if the hardware has to drop an order, the model drops the same one.
+- It doesn't do one message per cycle, and doesn't need to. The shortest book message takes about 21 cycles just to come in on an 8 bit bus, which leaves the FSM time for several memory accesses and it still keeps up.
+- Messages hit the book before the frame's CRC has been checked, same as in the Ethernet core. By the time a bad CRC shows up the damage is done, so it sets a sticky `book_tainted` bit.
+- The output is always 48 bytes. Full depth doesn't fit on the wire anyway, and a fixed size means the sender is just a register file and a counter.
+- At one point I had two snapshot formats, both written by hand, and they didn't match. Now one YAML file generates the format for Verilog, C++ and Python, and `gen.py` won't accept anything that doesn't add up.
+
+## From Virtex-5 to ZedBoard
+
+- The plan was to load it on the XUPV5 and replay the SPY day over a real cable. ISE met timing, and that build is still in the repo.
+- Then I switched to the ZedBoard, because that's the board I can actually use at college. It also meant Vivado instead of ISE, which I wasn't sad about.
+- The problem : on the ZedBoard the Ethernet PHY is wired to the ARM side of the Zynq, not the FPGA. My MAC can't reach the cable.
+- So I swapped the cable for a file. A Python script turns the feed into raw Ethernet frames and I put them on the SD card. The ARM core loads them and DMAs one frame at a time into a small block that plays it out as GMII, straight into the same MAC as before. The snapshots come out as GMII, go back through DMA into memory, and the ARM writes them to the SD card. On the PC the same checker diffs them against the golden model.
+- The whole Ethernet front end still runs on the FPGA, CRC check included. If I flip a frame's CRC in the file, `book_tainted` still lights up.
+- What I lost : there's no real cable anymore, so latency is measured inside the FPGA, from the last message byte to the book commit.
+- Things that went wrong :
+  - Vivado synthesised all the IP blocks in parallel and froze my 16 GB laptop. Running one job at a time with 4 threads keeps it around 4.5 GB.
+  - A snapshot takes 114 cycles to send, and one frame can carry dozens of messages. Feeding frames back to back overflowed the output, so now there are 8,000 cycles (64 µs) between frames.
+  - I first marked every clock as unrelated to every other clock. That quietly switched off the timing checks the clock converter IPs come with. Now I only exclude my own crossings, one by one, and Vivado times the rest.
 
 ## Result
 
 ```console
 Book update                  : 10 to 19 cycles (80 to 152 ns)
 Last message byte to commit  : at most 20 cycles (160 ns)
-Timing (ISE, 125 MHz)        : worst path 7.458 ns of 8 ns
-Size                         : 5,261 LUTs (7.6%), 65 of 148 BRAMs
+Timing, Virtex-5 (ISE)       : worst path 7.458 ns of 8 ns at 125 MHz
+Timing, ZedBoard (Vivado)    : 125 MHz with 0.165 ns to spare
+Size, Virtex-5               : 5,261 LUTs (7.6%), 65 of 148 BRAMs
+Size, ZedBoard               : 9,061 LUTs (17%), 69.5 of 140 BRAMs, including DMA and AXI
 ```
 
-- Latency is measured from the last byte of the ITCH message. The PHY, the MAC and the header bytes on the wire come before that and aren't included.
-- I replayed a full real trading day of SPY through the whole design in simulation : 260,752 messages. Every snapshot matched the golden model. Only SPY's messages were framed into that feed, so it didn't test the symbol filter against mixed traffic.
-- The bottleneck is now the output, not the book. Each snapshot takes 114 cycles on the wire, so one link carries about 1.1M snapshots a second, while a back to back feed can send a message about every 32 cycles. If the output fills up the snapshot is dropped and LED 7 lights, so the host sender is paced.
+- Latency starts at the last byte of the ITCH message. The PHY, the MAC and the headers come before that and aren't counted.
+- I ran a full real trading day of SPY through the whole design in simulation, 260,752 messages, and every snapshot matched the golden model. The feed only had SPY in it, though, so the symbol filter never saw other stocks.
+- The book isn't the bottleneck anymore, the output is. A snapshot takes 114 cycles on the wire, so a link carries about 1.1M a second, while a back to back feed can deliver a message every 32 cycles or so. If the output fills up, the snapshot is dropped and a sticky flag is set, so the input has to be paced.
 
 ## Verification
 
-- Every block has its own Verilator bench against the golden model's own code, then the whole design is tested from GMII frames in to GMII frames out.
-- The snapshot bytes are the trace. The golden model writes the same format, so checking is just a byte diff.
-- The UVM bench compares every memory write, in order, against the golden model through DPI-C. A test fails if the rare cases like CAM spills and drops never happened.
-- SymbiYosys proves control properties of the book FSM, on a small geometry (2 sets of 1 way, a 1 entry CAM, 16 slots per side). The FSM is the same at any size. It proves every command finishes within the time its own message takes to arrive, and within 25 cycles. I wanted to prove 19, but k-induction couldn't get there cheaply.
-- That the book keeps up with the wire comes from simulation, not the proof : the slowest command takes 19 cycles, the shortest message takes 21 to arrive, and ingress holds one command while the next one arrives.
+- Each block has its own Verilator bench that checks it against the golden model's own code. Then the whole design is tested from GMII frames in to GMII frames out.
+- The ZedBoard wrapper has a bench too. The SD card file goes in through the same stream the DMA drives, with random stalls on both sides, and the output goes through the same PC checker. CI runs it, plus a run with a broken CRC that has to report `book_tainted`.
+- The snapshot bytes are the trace. The golden model writes the same format, so checking is a byte diff.
+- The UVM bench compares every memory write, in order, against the golden model through DPI-C. A test fails if the rare cases (CAM spills, drops) never happened during it.
+- SymbiYosys proves the book FSM's control properties on a tiny version (2 sets of 1 way, a 1 entry CAM, 16 slots per side). The FSM is the same at any size. It proves every command finishes before the next message can arrive, and within 25 cycles. I wanted 19, but k-induction couldn't get there without taking forever.
+- That the book keeps up with the wire comes from simulation, not from the proof : the slowest command is 19 cycles, the shortest message takes 21 to arrive, and ingress can hold one command while the next comes in.
 
 ## What's next
-
-- It only runs in simulation so far. ISE meets timing, so next is loading it on the Virtex-5 and replaying the SPY day over a real cable.
+- It still only runs in simulation. The bitstream and the ARM program are built, so next is running the SPY day off the SD card on the real board.

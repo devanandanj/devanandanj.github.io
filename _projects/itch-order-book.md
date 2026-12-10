@@ -53,8 +53,9 @@ description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 
 - The plan was to load it on the XUPV5 and replay the SPY day over a real cable. ISE met timing, and that build is still in the repo.
 - Then I switched to the ZedBoard, because that's the board I can actually use at college. It also meant Vivado instead of ISE, which I wasn't sad about.
 - The problem : on the ZedBoard the Ethernet PHY is wired to the ARM side of the Zynq, not the FPGA. My MAC can't reach the cable.
-- So I swapped the cable for a file. A Python script turns the feed into raw Ethernet frames and I put them on the SD card. The ARM core loads them and DMAs one frame at a time into a small block that plays it out as GMII, straight into the same MAC as before. The snapshots come out as GMII, go back through DMA into memory, and the ARM writes them to the SD card. On the PC the same checker diffs them against the golden model.
-- The whole Ethernet front end still runs on the FPGA, CRC check included. If I flip a frame's CRC in the file, the `book_tainted` flag still gets set. CI checks that in simulation, and it's the second thing I'll run on the board.
+- So I swapped the cable for a file. A Python script turns the feed into raw Ethernet frames. The ARM core DMAs them one frame at a time into a small block that plays each one out as GMII, straight into the same MAC as before. The snapshots come out as GMII and go back through DMA into memory. On the PC the same checker diffs them against the golden model.
+- The file was meant to go on the SD card, but on the day I had no card reader. So now the JTAG cable loads the frames straight into the board's DDR, a mailbox word tells the program they're there, and the script reads the snapshots back the same way. No card needed, and the SD path still works.
+- The whole Ethernet front end still runs on the FPGA, CRC check included. If I flip a frame's CRC in the file, the `book_tainted` flag still gets set. CI checks that in simulation, and on the board it flagged the book as tainted at the same snapshot (4525) as in simulation.
 - What I lost : there's no real cable anymore, so latency is measured inside the FPGA, from the last message byte to the book commit.
 - Things that went wrong :
   - Vivado synthesised all the IP blocks in parallel and froze my 16 GB laptop. Running one job at a time with 4 threads keeps it around 4.5 GB.
@@ -70,20 +71,33 @@ Timing, Virtex-5 (ISE)       : worst path 7.458 ns of 8 ns at 125 MHz
 Timing, ZedBoard (Vivado)    : 125 MHz with 0.222 ns to spare
 Size, Virtex-5               : 5,261 LUTs (7.6%), 65 of 148 BRAMs
 Size, ZedBoard               : 9,060 LUTs (17%), 69.5 of 140 BRAMs, including DMA and AXI
+SPY day on the ZedBoard      : 260,307 of 260,307 snapshots match golden
+Worst case, FPGA vs CPU      : 160 ns vs 25-99 µs
 ```
 
 - Latency starts at the last byte of the ITCH message. The PHY, the MAC and the headers come before that and aren't counted.
-- I ran a full real trading day of SPY through the whole design in simulation, 260,752 messages, and every snapshot matched the golden model. The feed only had SPY in it, though, so the symbol filter never saw other stocks.
+- I ran a full real trading day of SPY, 260,752 messages, through the whole design, first in simulation and then on the ZedBoard. Every snapshot matched the golden model both times, and the latency spread on the board came out identical to simulation, cycle for cycle. The feed only had SPY in it, though, so the symbol filter never saw other stocks.
 - The book isn't the bottleneck anymore, the output is. A snapshot takes 114 cycles on the wire, so a link carries about 1.1M a second, while a back to back feed can deliver a message every 32 cycles or so. If the output fills up, the snapshot is dropped and a sticky flag is set, so the input has to be paced.
+
+## Hardware vs software
+
+- I timed the C++ golden model on the same day, on my laptop (Ryzen 7 7435HS, `-O3`), per message, five runs. It produced exactly the same snapshots as the board, so both did the same work.
+
+[![FPGA vs CPU latency by percentile](/docs/orderbook-latency.png)](/docs/orderbook-latency.png)
+
+- On a typical message the CPU wins: 40 ns median against the FPGA's 88 ns. A 4.5 GHz core with the whole book in cache is quick, and I'm not going to pretend otherwise.
+- It falls apart in the tail. One message in 10,000 takes the CPU about 5 µs, and the worst one took anywhere from 25 to 99 µs depending on the run. Interrupts, cache misses, the scheduler.
+- The FPGA's worst case is 160 ns, every run. Its latency depends only on the message type, so the bound is fixed.
+- Neither number includes the network. Software would still have to get each packet through the kernel's network stack, which is microseconds on its own, while the FPGA's MAC is already in its path. So this comparison is generous to the CPU.
 
 ## Verification
 
 - Each block has its own Verilator bench that checks it against the golden model's own code. Then the whole design is tested from GMII frames in to GMII frames out.
-- The ZedBoard wrapper has a bench too. The SD card file goes in through the same stream the DMA drives, with random stalls on both sides, and the output goes through the same PC checker. CI runs it, plus a run with a broken CRC that has to report `book_tainted`.
+- The ZedBoard wrapper has a bench too. The feed file goes in through the same stream the DMA drives, with random stalls on both sides, and the output goes through the same PC checker. CI runs it, plus a run with a broken CRC that has to report `book_tainted`.
 - The snapshot bytes are the trace. The golden model writes the same format, so checking is a byte diff.
 - The UVM bench compares every memory write, in order, against the golden model through DPI-C. A test fails if the rare cases (CAM spills, drops) never happened during it.
 - SymbiYosys proves the book FSM's control properties on a tiny version (2 sets of 1 way, a 1 entry CAM, 16 slots per side). The FSM is the same at any size. It proves every command finishes within the time its own message takes to arrive, and within 25 cycles. I wanted 19, but k-induction couldn't get there without taking forever.
 - That the book keeps up with the wire comes from simulation, not from the proof : the slowest command is 19 cycles, the shortest message takes 21 to arrive, and ingress can hold one command while the next comes in.
 
 ## What's next
-- It still only runs in simulation. The bitstream and the ARM program are built, so next is running the SPY day off the SD card on the real board.
+- The ZedBoard build runs on hardware now. The XUPV5 build has met timing but hasn't been on a board yet; that's the one that would take a real cable.

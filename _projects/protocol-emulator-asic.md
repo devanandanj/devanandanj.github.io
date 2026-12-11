@@ -4,7 +4,7 @@ order: 4
 status: complete
 when: "November 2026"
 repo: "https://github.com/devanandanj/protocol-emulator-asic"
-description: "A programmable pin bit-banging core that speaks UART, SPI, and I²C from firmware. Jane Street 2027 ASIC competition entry, targeting Tiny Tapeout on IHP CMOS5L."
+description: "A programmable pin bit-banging core that speaks 7 serial protocols from firmware, from UART and SPI to JTAG, SWD and CAN. Jane Street 2027 ASIC competition entry, targeting Tiny Tapeout on IHP CMOS5L."
 ---
 
 ## Purpose
@@ -44,7 +44,8 @@ description: "A programmable pin bit-banging core that speaks UART, SPI, and I²
 
 ```console
 Hardened to GDS     : 8x4 tiles @ 50 MHz
-DRC / LVS / antenna : 0 violations
+Also hardens at     : 6x4 tiles (6.4% utilisation)
+DRC / LVS / antenna : 0 violations (Tiny Tapeout precheck)
 Protocol programs   : 8 (UART TX/RX, SPI, I²C, PS/2, JTAG, SWD, CAN TX)
 ```
 
@@ -55,7 +56,7 @@ Protocol programs   : 8 (UART TX/RX, SPI, I²C, PS/2, JTAG, SWD, CAN TX)
 - The testbench only touches the chip through its pins, over the SPI host port. Same as a real host would.
 - Every protocol program runs on both the C++ model and the RTL, and `pc`, registers and pins are compared every single cycle. One cycle of drift and it fails.
 - Ten random programs go through the same check, so it's not only my hand written code being tested. They come from a fixed seed, so it's the same ten every run.
-- The model and the RTL are both written by me, so they could share the same bug. To catch that, an independent CAN receiver de-stuffs the chip's output and checks the CRC-15.
+- The model and the RTL are both written by me, so they could share the same bug. To catch that, four protocols also talk to a far-end device written from the spec: a PS/2 keyboard, a JTAG TAP, an SWD target, and a CAN receiver that de-stuffs the chip's output and checks the CRC-15. UART TX, SPI and I²C only have the cycle-by-cycle check so far.
 - I broke the design on purpose, in every area, to check the tests could fail. Three of the breaks passed the first time, which meant the tests weren't checking enough. I found the gaps and fixed all three.
 
 ## What's next

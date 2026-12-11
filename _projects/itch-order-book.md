@@ -44,7 +44,7 @@ description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 
 - ISE's XST doesn't understand SystemVerilog, and I wasn't going to write Verilog 2001 by hand. The `.sv` files stay the source and sv2v converts them before every ISE build. The formal flow reads them through Yosys, which only supports part of SV, so I lost packed struct casts and 2D packed arrays.
 - Orders live in a 3 way set associative hash table in BRAM, with one BRAM per way, so a whole set comes back in one read. Sets that overflow spill into a small CAM made of flip-flops. The golden model places orders in exactly the same slots, so if the hardware has to drop an order, the model drops the same one.
 - It doesn't do one message per cycle, and doesn't need to. The shortest book message takes about 21 cycles just to come in on an 8 bit bus, which leaves the FSM time for several memory accesses and it still keeps up.
-- Messages hit the book before the frame's CRC has been checked, same as in the Ethernet core. By the time a bad CRC shows up the damage is done, so it sets a sticky `book_tainted` bit.
+- Messages hit the book before the frame's CRC has been checked, same as in the Ethernet core. Nothing waits for the CRC verdict and nothing undoes a message, so a bad CRC sets a sticky `book_tainted` bit instead.
 - The output is always 48 bytes. Full depth doesn't fit on the wire anyway, and a fixed size means the sender is just a register file and a counter.
 - At one point I had two snapshot formats, both written by hand, and they didn't match. Now one YAML file generates the format for Verilog, C++ and Python, and `gen.py` won't accept anything that doesn't add up.
 
@@ -66,7 +66,8 @@ description: "An order book for one stock, rebuilt in hardware from NASDAQ ITCH 
 
 ```console
 Book update                  : 10 to 19 cycles (80 to 152 ns)
-Last message byte to commit  : at most 20 cycles (160 ns)
+Last message byte to commit  : 10 to 20 cycles (80 to 160 ns), measured
+Proven bound (SymbiYosys)    : 25 cycles (200 ns)
 Timing, Virtex-5 (ISE)       : worst path 7.458 ns of 8 ns at 125 MHz
 Timing, ZedBoard (Vivado)    : 125 MHz with 0.222 ns to spare
 Size, Virtex-5               : 5,261 LUTs (7.6%), 65 of 148 BRAMs
@@ -87,7 +88,7 @@ Worst case, FPGA vs CPU      : 160 ns vs 25-99 µs
 
 - On a typical message the CPU wins: 40 ns median against the FPGA's 88 ns. A 4.5 GHz core with the whole book in cache is quick, and I'm not going to pretend otherwise.
 - It falls apart in the tail. One message in 10,000 takes the CPU about 5 µs, and the worst one took anywhere from 25 to 99 µs depending on the run. Interrupts, cache misses, the scheduler.
-- The FPGA's worst case is 160 ns, every run. Its latency depends only on the message type, so the bound is fixed.
+- The FPGA's worst case is 160 ns, every run, the same in simulation and on the board. Each message type takes a fixed number of cycles in the book, and SymbiYosys proves every command finishes within 25 cycles (200 ns).
 - Neither number includes the network. Software would still have to get each packet through the kernel's network stack, which is microseconds on its own, while the FPGA's MAC is already in its path. So this comparison is generous to the CPU.
 
 ## Verification
